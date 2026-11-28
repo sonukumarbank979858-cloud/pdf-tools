@@ -444,7 +444,20 @@
             kind: "pdf", view: "editor", setup: setupEdit, btn: "Save PDF", run: runEdit },
           { id: "forms", cat: "edit", badge: "New", name: "PDF Forms", desc: "Fill in the form fields of a fillable PDF, and flatten it if you like.", kw: "fill form field acroform", icon: ic("M4 5h16v5H4zM4 14h16v5H4zM7 7.5h5M7 16.5h5", true),
             kind: "pdf", view: "editor", setup: setupForms, btn: "Save filled form", run: runForms,
-            opts: fs("After filling", seg("flatten", [["no", "Keep fields editable"], ["yes", "Flatten <small>lock the answers</small>"]])) }
+            opts: fs("After filling", seg("flatten", [["no", "Keep fields editable"], ["yes", "Flatten <small>lock the answers</small>"]])) },
+          { id: "sign", cat: "security", badge: "New", name: "Sign PDF", desc: "Draw or type your signature and place it anywhere on the PDF.", kw: "signature esign", icon: ic("M3 18c3 0 4-8 6-8s0 7 2 7 2-3 3-3 1 2 2 2h5M3 21h18", true),
+            kind: "pdf", view: "editor", setup: setupSign, btn: "Sign PDF", run: runSign, next: ["protect", "compress", "merge"] },
+          { id: "unlock", cat: "security", name: "Unlock PDF", desc: "Remove the password and restrictions from a PDF you can open.", kw: "password remove decrypt", icon: ic("M6 11h12v9H6zM9 11V8a3 3 0 0 1 5.8-1.1M12 14.5v2", true),
+            kind: "pdf", view: "file", btn: "Unlock PDF", run: runUnlock,
+            opts: field("Password (if the PDF asks for one)", '<input class="x-input" name="pw" type="password" autocomplete="off" placeholder="Leave blank if it opens without one">') },
+          { id: "protect", cat: "security", name: "Protect PDF", desc: "Add a password so only people who know it can open the PDF.", kw: "password encrypt lock", icon: ic("M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6zM9.5 12l2 2 3.5-4", true),
+            kind: "pdf", view: "info", btn: "Protect PDF", run: runProtect, libs: ["jspdf"],
+            opts: '<div class="x-row">' + field("Password", '<input class="x-input" name="pw" type="password" autocomplete="new-password" minlength="4">') + field("Repeat password", '<input class="x-input" name="pw2" type="password" autocomplete="new-password">') + "</div>" +
+              fs("Quality", seg("q", [["std", "Standard <small>smaller file</small>"], ["high", "High"]])) + '<p class="fineprint">Pages are saved as images inside the protected PDF, so text can\'t be selected afterwards.</p>' },
+          { id: "redact", cat: "security", name: "Redact PDF", desc: "Black out private text and images so they're gone for good.", kw: "hide black censor private", icon: ic("M8.5 11h8v3h-8zM8.5 16.5h5"),
+            kind: "pdf", view: "editor", setup: setupRedact, btn: "Redact PDF", run: runRedact },
+          { id: "compare", cat: "security", badge: "New", name: "Compare PDF", desc: "Spot text changes between two versions of a document.", kw: "diff difference version", icon: ic("M4 4h7v16H4zM13 4h7v16h-7zM6.5 8h2M15.5 8h2M6.5 12h2M15.5 12h2", true),
+            kind: "pdf", multi: true, pick: "Select 2 PDF files", view: "list2", btn: "Compare PDFs", run: runCompare, libs: ["dmp"] }
         ];
 
         var grid = $("#grid"), panel = $("#panel"), toolsSec = $("#tools"), drop = $("#drop"), input = $("#file"), view = $("#view"),
@@ -1110,6 +1123,207 @@
           if (o.flatten === "yes") form.flatten();
           return { files: [{ name: base(state.files[0].name) + "-filled.pdf", blob: await pdfBlob(d) }], title: "Form saved",
             note: o.flatten === "yes" ? '<p class="fineprint">The form was flattened, so the answers are now part of the page and can\'t be changed.</p>' : "" };
+        }
+
+        /* ---------- shared: text extraction ---------- */
+        async function pageLines(pdf, i) {
+          var pg = await pdf.getPage(i + 1), tc = await pg.getTextContent(), items = [];
+          tc.items.forEach(function (it) {
+            if (!it.str) return;
+            var t = it.transform; items.push({ x: t[4], y: t[5], s: Math.hypot(t[2], t[3]) || it.height || 10, w: it.width || 0, str: it.str });
+          });
+          items.sort(function (a, b) { return b.y - a.y || a.x - b.x; });
+          var lines = [];
+          items.forEach(function (it) {
+            var L = lines[lines.length - 1];
+            if (L && Math.abs(L.y - it.y) < Math.max(2, Math.min(L.s, it.s) * 0.5)) { L.items.push(it); L.s = Math.max(L.s, it.s); }
+            else lines.push({ y: it.y, s: it.s, items: [it] });
+          });
+          lines.forEach(function (L) {
+            L.items.sort(function (a, b) { return a.x - b.x; });
+            var txt = "", end = null;
+            L.items.forEach(function (it) {
+              if (end !== null && it.x - end > it.s * 0.15 && !/\s$/.test(txt) && !/^\s/.test(it.str)) txt += " ";
+              txt += it.str; end = it.x + it.w;
+            });
+            L.text = txt.replace(/\s+/g, " ").trim(); L.x = L.items[0].x;
+          });
+          return lines.filter(function (L) { return L.text; });
+        }
+        async function pdfPagesText(pdf, from, to) {
+          var out = [];
+          for (var i = 0; i < pdf.numPages; i++) {
+            if (from != null) prog(from + (to - from) * i / pdf.numPages, "Reading text on page " + (i + 1) + " of " + pdf.numPages + "…");
+            out.push((await pageLines(pdf, i)).map(function (l) { return l.text; }).join("\n"));
+          }
+          return out;
+        }
+        function noTextCheck(pages) {
+          if (!pages.join("").trim()) fail("This PDF has no text layer (it looks scanned). Run it through OCR PDF first, then try again.");
+        }
+
+        /* ---------- Sign PDF ---------- */
+        var SIG_FONTS = [["Dancing Script", "Dancing Script"], ["Great Vibes", "Great Vibes"], ["Caveat", "Caveat"]];
+        function trimCanvas(c) {
+          var ctx = c.getContext("2d"), d = ctx.getImageData(0, 0, c.width, c.height).data, x0 = c.width, y0 = c.height, x1 = -1, y1 = -1;
+          for (var y = 0; y < c.height; y++) for (var x = 0; x < c.width; x++) if (d[(y * c.width + x) * 4 + 3] > 10) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+          if (x1 < 0) return null;
+          var p = 6, o = document.createElement("canvas"); o.width = x1 - x0 + 1 + 2 * p; o.height = y1 - y0 + 1 + 2 * p;
+          o.getContext("2d").drawImage(c, x0 - p, y0 - p, o.width, o.height, 0, 0, o.width, o.height);
+          return o;
+        }
+        function setupSign(tok) {
+          if (!document.getElementById("sig-fonts")) { var l = document.createElement("link"); l.id = "sig-fonts"; l.rel = "stylesheet"; l.href = "https://fonts.googleapis.com/css2?family=Caveat:wght@600&family=Dancing+Script:wght@600&family=Great+Vibes&display=swap"; document.head.append(l); }
+          return edSetup(tok, {
+            tool: "move", tip: "Create your signature above, then tap the page where it should go.",
+            top: '<div class="sig"><div class="ed-bar"><button type="button" class="tb" data-sm="draw" aria-pressed="true">Draw</button><button type="button" class="tb" data-sm="type" aria-pressed="false">Type</button><label>Ink <input type="color" data-ink value="#1a2b8c"></label></div>' +
+              '<div data-draw><canvas class="sig-pad" width="1120" height="360" aria-label="Draw your signature here"></canvas><div class="ed-bar"><button type="button" class="tb" data-clear>Clear</button><span class="fineprint">Sign with your finger or mouse.</span></div></div>' +
+              '<div data-type hidden class="ed-bar"><input class="x-input" data-name placeholder="Type your full name" maxlength="60" autocomplete="name"><select class="x-input" data-font style="max-width:180px">' + SIG_FONTS.map(function (f) { return '<option value="' + f[0] + '">' + f[1] + "</option>"; }).join("") + "</select></div>" +
+              '<div class="ed-bar"><button type="button" class="x-go" data-use style="width:auto;min-height:44px">Use this signature</button><img class="sig-prev" data-prev alt="Your signature" hidden></div></div>',
+            bar: '<button type="button" class="tb" data-tool="move">Move</button><button type="button" class="tb" data-tool="place">Place signature</button><label>Size <input type="range" data-size min="8" max="80" value="30"></label><button type="button" class="tb danger" data-del>Delete</button>',
+            init: function (ed) {
+              var R = ed.root, pad = R.querySelector(".sig-pad"), pc = pad.getContext("2d"), ink = R.querySelector("[data-ink]"), mode = "draw", drawing = false, last = null, dirty = false;
+              pc.lineCap = pc.lineJoin = "round";
+              function pp(e) { var r = pad.getBoundingClientRect(); return [(e.clientX - r.left) * pad.width / r.width, (e.clientY - r.top) * pad.height / r.height]; }
+              pad.addEventListener("pointerdown", function (e) { e.preventDefault(); drawing = true; last = pp(e); try { pad.setPointerCapture(e.pointerId); } catch (x) {} pc.fillStyle = ink.value; pc.beginPath(); pc.arc(last[0], last[1], 3, 0, 7); pc.fill(); dirty = true; });
+              pad.addEventListener("pointermove", function (e) { if (!drawing) return; e.preventDefault(); var p = pp(e); pc.strokeStyle = ink.value; pc.lineWidth = 6; pc.beginPath(); pc.moveTo(last[0], last[1]); pc.lineTo(p[0], p[1]); pc.stroke(); last = p; });
+              ["pointerup", "pointercancel", "pointerleave"].forEach(function (ev) { pad.addEventListener(ev, function () { drawing = false; }); });
+              R.querySelector("[data-clear]").addEventListener("click", function () { pc.clearRect(0, 0, pad.width, pad.height); dirty = false; });
+              R.querySelectorAll("[data-sm]").forEach(function (b) {
+                b.addEventListener("click", function () {
+                  mode = b.dataset.sm; R.querySelectorAll("[data-sm]").forEach(function (x) { x.setAttribute("aria-pressed", x === b); });
+                  R.querySelector("[data-draw]").hidden = mode !== "draw"; R.querySelector("[data-type]").hidden = mode !== "type";
+                });
+              });
+              R.querySelector("[data-use]").addEventListener("click", async function () {
+                clearMsgs();
+                var c;
+                if (mode === "draw") { if (!dirty) { showError(new UserErr("Draw your signature in the box first.")); return; } c = trimCanvas(pad); }
+                else {
+                  var name = R.querySelector("[data-name]").value.trim(), fam = R.querySelector("[data-font]").value;
+                  if (!name) { showError(new UserErr("Type your name first.")); return; }
+                  try { await document.fonts.load("120px '" + fam + "'"); } catch (e) {}
+                  var t = document.createElement("canvas"), tx = t.getContext("2d"); t.width = 1600; t.height = 300;
+                  tx.font = "120px '" + fam + "', cursive"; tx.fillStyle = ink.value; tx.textBaseline = "middle"; tx.fillText(name, 20, 150, 1560);
+                  c = trimCanvas(t);
+                }
+                if (!c) { showError(new UserErr("The signature is empty. Try again.")); return; }
+                var u = c.toDataURL("image/png"), im = await imgFromUrl(u);
+                ed.sig = { src: u, el: im, r: c.height / c.width };
+                var pv = R.querySelector("[data-prev]"); pv.src = u; pv.hidden = false;
+                edTool("place"); R.querySelector("[data-tip]").textContent = "Now tap the page where you want to sign. Drag it to adjust; use Size to resize.";
+              });
+              R.querySelector("[data-del]").addEventListener("click", edDelete);
+              R.querySelector("[data-size]").addEventListener("input", function () {
+                var it = ed.items[ed.sel]; if (!it || it.t !== "img") return;
+                var cx = it.x + it.w / 2, cy = it.y + it.h / 2, r = it.h / it.w; it.w = ed.W * this.value / 100; it.h = it.w * r; it.x = cx - it.w / 2; it.y = cy - it.h / 2; edDraw();
+              });
+            },
+            onTap: function (ed, t, p) {
+              if (t !== "place") return false;
+              if (!ed.sig) { showError(new UserErr("Create your signature above first, then tap “Use this signature”.")); return true; }
+              var w = ed.W * ed.root.querySelector("[data-size]").value / 100, h = w * ed.sig.r;
+              ed.items.push({ p: ed.page, t: "img", x: p[0] - w / 2, y: p[1] - h / 2, w: w, h: h, src: ed.sig.src, el: ed.sig.el });
+              ed.sel = ed.items.length - 1; edTool("move"); edDraw(); return true;
+            }
+          });
+        }
+        async function runSign() {
+          if (!state.ed.items.length) fail("Place your signature on the page first: create it above, then tap the page.");
+          var d = await libDoc(state.bytes, state.files[0].name), n = await flattenOnto(d);
+          prog(0.9, "Saving…");
+          return { files: [{ name: base(state.files[0].name) + "-signed.pdf", blob: await pdfBlob(d) }], title: "PDF signed",
+            note: '<p class="fineprint">Signature added on ' + n + " page" + (n > 1 ? "s" : "") + ". This is a visible (handwritten-style) signature, not a certificate-based digital signature.</p>" };
+        }
+
+        /* ---------- Redact PDF ---------- */
+        function setupRedact(tok) {
+          return edSetup(tok, {
+            tool: "redact", tip: "Drag over everything you want to black out. Go through each page with the arrows.",
+            bar: '<button type="button" class="tb" data-tool="redact">Draw box</button><button type="button" class="tb" data-tool="move">Move</button><button type="button" class="tb danger" data-del>Delete</button>',
+            init: function (ed) { ed.root.querySelector("[data-del]").addEventListener("click", edDelete); }
+          });
+        }
+        async function runRedact() {
+          var ed = state.ed, items = ed.items.filter(function (it) { return it.t === "rect"; });
+          if (!items.length) fail("Drag over the parts you want to black out first.");
+          var pages = {}; items.forEach(function (it) { (pages[it.p] = pages[it.p] || []).push(it); });
+          var src = await libDoc(state.bytes, state.files[0].name), out = await PDFLib.PDFDocument.create(), n = state.n, done = 0;
+          for (var i = 0; i < n; i++) {
+            prog(0.05 + 0.85 * i / n, "Page " + (i + 1) + " of " + n + "…");
+            if (!pages[i]) { out.addPage((await out.copyPages(src, [i]))[0]); continue; }
+            var vp = (await state.pdf.getPage(i + 1)).getViewport({ scale: 1 }), c = await renderPage(i, 2.2), ctx = c.getContext("2d"), k = c.width / vp.width;
+            ctx.fillStyle = "#000"; pages[i].forEach(function (r) { ctx.fillRect(r.x * k - 1, r.y * k - 1, r.w * k + 2, r.h * k + 2); });
+            var jpg = await out.embedJpg(await (await toBlob(c, "image/jpeg", 0.9)).arrayBuffer()); c.width = 0;
+            out.addPage([vp.width, vp.height]).drawImage(jpg, { x: 0, y: 0, width: vp.width, height: vp.height }); done++;
+          }
+          out.setTitle(""); out.setAuthor(""); out.setSubject(""); out.setKeywords([]);
+          return { files: [{ name: base(state.files[0].name) + "-redacted.pdf", blob: await pdfBlob(out) }], title: items.length + " area" + (items.length > 1 ? "s" : "") + " redacted",
+            note: '<p class="fineprint">Pages with redactions (' + done + ") were turned into images, so the hidden text is removed for good and can't be copied or searched. Other pages are unchanged.</p>" };
+        }
+
+        /* ---------- Unlock PDF ---------- */
+        async function runUnlock(o) {
+          var f = state.files[0], bytes = new Uint8Array(await f.arrayBuffer()), b = base(f.name), enc = false;
+          try { var probe = await PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true, throwOnInvalidObject: false }); enc = probe.isEncrypted; }
+          catch (e) { e.fileName = f.name; throw e; }
+          if (!enc) {
+            var d0 = await libDoc(bytes, f.name);
+            return { files: [{ name: b + "-unlocked.pdf", blob: await pdfBlob(d0) }], title: "No password found", note: '<p class="x-ok">This PDF isn\'t password-protected, so it\'s already unlocked. Here is a clean copy.</p>' };
+          }
+          prog(0.1, "Opening the protected PDF…");
+          var pdf = await openPdfJs(bytes, o.pw);
+          var r = await rasterize(pdf, 2, 0.88, null, 0.15, 0.9); pdf.destroy();
+          if (!r.doc.getPageCount()) fail("No page could be read from this PDF.");
+          return { files: [{ name: b + "-unlocked.pdf", blob: await pdfBlob(r.doc) }], title: "PDF unlocked",
+            note: '<p class="x-ok">✓ Password and restrictions removed.</p><p class="fineprint">To unlock in your browser, each page was redrawn as an image, so text in the new file can\'t be selected. Use OCR PDF if you need searchable text again.</p>' };
+        }
+
+        /* ---------- Protect PDF ---------- */
+        async function runProtect(o) {
+          var pw = o.pw || "";
+          if (pw.length < 4) fail("Choose a password with at least 4 characters.");
+          if (pw !== o.pw2) fail("The two passwords don't match.");
+          if (/[^\x20-\x7E]/.test(pw)) fail("Use only English letters, numbers and symbols in the password, so every PDF reader can open it.");
+          var J = window.jspdf && window.jspdf.jsPDF; if (!J) fail(NET_MSG);
+          var L = { std: [1.6, 0.78], high: [2.2, 0.9] }[o.q] || [1.6, 0.78], doc = null;
+          for (var i = 0; i < state.n; i++) {
+            prog(0.05 + 0.85 * i / state.n, "Protecting page " + (i + 1) + " of " + state.n + "…");
+            var vp = (await state.pdf.getPage(i + 1)).getViewport({ scale: 1 }), c = await renderPage(i, L[0]), w = vp.width, h = vp.height, orient = w > h ? "l" : "p";
+            if (!doc) doc = new J({ unit: "pt", format: [w, h], orientation: orient, compress: true, encryption: { userPassword: pw, ownerPassword: pw + "#owner", userPermissions: ["print", "copy"] } });
+            else doc.addPage([w, h], orient);
+            doc.addImage(c.toDataURL("image/jpeg", L[1]), "JPEG", 0, 0, w, h, undefined, "FAST"); c.width = 0;
+            await tick();
+          }
+          var blob = doc.output("blob");
+          return { files: [{ name: base(state.files[0].name) + "-protected.pdf", blob: blob }], title: "PDF protected",
+            note: '<p class="x-ok">✓ Anyone opening this file now needs the password.</p><p class="fineprint">Keep the password safe — it can\'t be recovered. To add the password in your browser, each page is saved as an image, so text can\'t be selected. This uses standard PDF password encryption (RC4), which stops casual opening but isn\'t bank-grade security.</p>' };
+        }
+
+        /* ---------- Compare PDF ---------- */
+        async function runCompare() {
+          var texts = [];
+          for (var k = 0; k < 2; k++) {
+            var f = state.files[k], pdf;
+            try { pdf = await pdfjsLib.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise; } catch (e) { e.fileName = f.name; throw e; }
+            texts.push(await pdfPagesText(pdf, 0.05 + k * 0.4, 0.45 + k * 0.4)); pdf.destroy();
+          }
+          if (!texts[0].join("").trim() && !texts[1].join("").trim()) fail("Neither PDF has a text layer (they look scanned). Run them through OCR PDF first.");
+          var dmp = new diff_match_patch(), n = Math.max(texts[0].length, texts[1].length), changed = 0, add = 0, del = 0, body = "";
+          dmp.Diff_Timeout = 2;
+          for (var i = 0; i < n; i++) {
+            var a = texts[0][i] || "", b = texts[1][i] || "", d = dmp.diff_main(a, b); dmp.diff_cleanupSemantic(d);
+            var ch = d.some(function (x) { return x[0] !== 0; }); if (ch) changed++;
+            d.forEach(function (x) { var wc = x[1].trim() ? x[1].trim().split(/\s+/).length : 0; if (x[0] > 0) add += wc; else if (x[0] < 0) del += wc; });
+            body += '<section class="cmp-page"><h4>Page ' + (i + 1) + (ch ? ' <span class="cmp-tag">changed</span>' : ' <span class="cmp-same">no changes</span>') + "</h4>" +
+              (ch ? '<div class="cmp-text">' + d.map(function (x) { var t = esc(x[1]).replace(/\n/g, "<br>"); return x[0] > 0 ? "<ins>" + t + "</ins>" : x[0] < 0 ? "<del>" + t + "</del>" : "<span>" + t + "</span>"; }).join("") + "</div>" : "") + "</section>";
+          }
+          var summary = '<div class="stats"><div class="stat"><span class="stat__fig">' + changed + " / " + n + '</span><span class="stat__label">Pages changed</span></div><div class="stat"><span class="stat__fig" style="color:#1f8f4e">+' + add + '</span><span class="stat__label">Words added</span></div><div class="stat"><span class="stat__fig" style="color:#d92d20">−' + del + '</span><span class="stat__label">Words removed</span></div></div>';
+          var css = ".cmp-page{padding:10px 0;border-top:1px solid #e3e3ec}.cmp-page h4{margin:0 0 6px;font:600 14px/1.3 system-ui,sans-serif}.cmp-tag{color:#9a6300;background:#fff1d6;padding:2px 6px;border-radius:5px;font-size:12px}.cmp-same{color:#707082;font-weight:400;font-size:12px}.cmp-text{font:14px/1.6 system-ui,sans-serif;overflow-wrap:anywhere}.cmp-text ins{background:#d9f5e3;color:#0d6b35;text-decoration:none}.cmp-text del{background:#fde2e0;color:#b42318}";
+          var legend = '<p class="fineprint">Comparing “' + esc(state.files[0].name) + "” (old) with “" + esc(state.files[1].name) + '” (new). <ins style="background:#d9f5e3;text-decoration:none">Green</ins> = added, <del style="background:#fde2e0">red</del> = removed. Text only; images and layout aren\'t compared.</p>';
+          var report = "<!doctype html><meta charset=utf-8><title>PDF comparison</title><style>body{max-width:860px;margin:24px auto;padding:0 16px;font-family:system-ui,sans-serif}.stats{display:flex;gap:10px}.stat{flex:1;padding:10px;background:#f5f5fa;border-radius:8px;text-align:center}.stat__fig{display:block;font-weight:700;font-size:18px}" + css + "</style><h1>PDF comparison</h1>" + legend + summary + body;
+          return { files: [{ name: "comparison-report.html", blob: new Blob([report], { type: "text/html;charset=utf-8" }) }], dlLabel: "Download report", title: changed ? changed + " page" + (changed > 1 ? "s" : "") + " with changes" : "No text differences found",
+            html: "<style>" + css + "</style>" + legend + summary + '<div class="cmp">' + body + "</div>" };
         }
 
         /* ---------- views ---------- */
