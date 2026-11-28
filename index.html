@@ -477,7 +477,15 @@
             kind: "pdf", view: "info", btn: "Convert to Excel", run: runPdf2Excel, libs: ["xlsx"],
             opts: fs("Sheets", seg("sheets", [["page", "One sheet per page"], ["one", "Everything in one sheet"]])) },
           { id: "pdf2pdfa", cat: "convfrom", badge: "Beta", name: "PDF to PDF/A", desc: "Re-save a PDF with PDF/A archive information (basic).", kw: "archive iso long term", icon: ic("M9 18l2.5-7 2.5 7M9.8 15.5h3.4"),
-            kind: "pdf", view: "info", btn: "Convert to PDF/A", run: runPdfA }
+            kind: "pdf", view: "info", btn: "Convert to PDF/A", run: runPdfA },
+          { id: "summarize", cat: "ai", badge: "Beta", name: "AI Summarizer", desc: "Get the key points of a long PDF in seconds, right on your device.", kw: "summary tldr key points", icon: ic("M5 6h14M5 10h14M5 14h9M5 18h6M17 15l1 2 2 1-2 1-1 2-1-2-2-1 2-1z", true),
+            kind: "pdf", view: "info", btn: "Summarize", run: runSummarize,
+            opts: fs("Summary length", seg("len", [["short", "Short"], ["medium", "Medium"], ["long", "Long"]], "medium")) },
+          { id: "translate", cat: "ai", badge: "Beta", name: "Translate PDF", desc: "Pull the text out of a PDF and send it to a translator in one tap.", kw: "language hindi english", icon: ic("M4 5h9M8.5 3v2M6 5c1 4 3.5 6.5 6 7.5M11 5c-1 4-3.5 6.5-6 8M13 21l4-9 4 9M14.5 18h5", true),
+            kind: "pdf", view: "info", btn: "Get text to translate", run: runTranslate,
+            opts: field("Translate into", '<select class="x-input" name="to">' + [["hi", "Hindi"], ["en", "English"], ["bn", "Bengali"], ["ta", "Tamil"], ["te", "Telugu"], ["mr", "Marathi"], ["gu", "Gujarati"], ["ur", "Urdu"], ["es", "Spanish"], ["fr", "French"], ["de", "German"], ["ar", "Arabic"]].map(function (l) { return '<option value="' + l[0] + '">' + l[1] + "</option>"; }).join("") + "</select>") },
+          { id: "pdf2md", cat: "ai", badge: "New", name: "PDF to Markdown", desc: "Turn a PDF into clean Markdown text with headings and lists.", kw: "md text chatgpt notes", icon: ic("M8 17v-5l2 2.5 2-2.5v5M15.5 12v5M14 15.5l1.5 1.5 1.5-1.5") , next: ["summarize", "translate", "pdf2word"],
+            kind: "pdf", view: "info", btn: "Convert to Markdown", run: runPdf2Md }
         ];
 
         var grid = $("#grid"), panel = $("#panel"), toolsSec = $("#tools"), drop = $("#drop"), input = $("#file"), view = $("#view"),
@@ -1676,6 +1684,78 @@
             note: '<p class="fineprint">Basic PDF/A: the file is re-saved with PDF/A-2b identification and archive metadata. Fonts and colour profiles aren\'t embedded or checked, so it may not pass a strict PDF/A validator. Use a desktop tool if an office requires a validated PDF/A.</p>' };
         }
 
+        /* ---------- PDF to Markdown ---------- */
+        async function runPdf2Md() {
+          var st = await pdfStructure(state.pdf, 0.05, 0.9), out = [];
+          st.pages.forEach(function (blocks, pi) {
+            if (pi > 0 && blocks.length) out.push("---");
+            blocks.forEach(function (b) {
+              var t = b.text.replace(/([*_`#\[\]])/g, "\\$1");
+              if (b.kind === "h1") out.push("# " + t); else if (b.kind === "h2") out.push("## " + t); else if (b.kind === "h3") out.push("### " + t);
+              else if (b.kind === "li") out.push("- " + t); else if (b.kind === "ol") out.push(b.text);
+              else out.push(t);
+            });
+          });
+          var md = out.join("\n\n").replace(/\n\n(- |\d{1,3}[.)] )/g, "\n$1").trim() + "\n";
+          if (!md.trim()) noTextCheck([""]);
+          return { files: [{ name: base(state.files[0].name) + ".md", blob: new Blob([md], { type: "text/markdown;charset=utf-8" }) }], title: "PDF converted to Markdown", text: md,
+            note: '<p class="fineprint">Headings are guessed from font size, and bullet lists are kept. Pictures and tables become plain text.</p>' };
+        }
+
+        /* ---------- AI Summarizer (offline, extractive) ---------- */
+        var STOP = new Set(("a about above after again against all am an and any are as at be because been before being below between both but by can could did do does doing down during each few for from further had has have having he her here hers herself him himself his how i if in into is it its itself just me more most my myself no nor not now of off on once only or other our ours ourselves out over own same she should so some such than that the their theirs them themselves then there these they this those through to too under until up very was we were what when where which while who whom why will with would you your yours yourself yourselves also may might must shall one two us per via etc " +
+          "का के की है हैं और में से को पर यह वह था थे थी भी तो ही एक लिए कि जो कर करने किया गया हो होता होती ने इस उस इन उन अपने साथ तक या नहीं").split(/\s+/));
+        function summarize(text, len) {
+          var clean = text.replace(/-\n(?=[a-z])/g, "").replace(/\s*\n\s*/g, " ").replace(/\s+/g, " ").trim();
+          var sents = [], re = /[.!?।]+["')\]]*\s+/g, m, startI = 0;
+          while ((m = re.exec(clean))) { var nx = clean.charAt(re.lastIndex); if (/[A-Z0-9"'(\u0900-\u097F]/.test(nx)) { sents.push(clean.slice(startI, re.lastIndex)); startI = re.lastIndex; } }
+          if (startI < clean.length) sents.push(clean.slice(startI));
+          sents = sents.map(function (s) { return s.trim(); }).filter(function (s) { var w = s.split(/\s+/).length; return w >= 5 && w <= 80; });
+          if (!sents.length) return null;
+          var tok = function (s) { return (s.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).filter(function (w) { return w.length > 2 && !STOP.has(w) && !/^\d+$/.test(w); }); };
+          var freq = {}; sents.forEach(function (s) { new Set(tok(s)).forEach(function (w) { freq[w] = (freq[w] || 0) + 1; }); });
+          var maxF = Math.max.apply(0, Object.values(freq).concat([1]));
+          var seen = new Set();
+          var scored = sents.map(function (s, i) {
+            var ws = tok(s), sc = ws.reduce(function (a, w) { return a + freq[w] / maxF; }, 0) / Math.sqrt(ws.length + 1);
+            if (i < 3) sc *= 1.25; if (/\d/.test(s)) sc *= 1.08;
+            return { s: s, i: i, sc: sc, key: ws.slice().sort().join(" ") };
+          });
+          var n = sents.length, want = { short: Math.min(5, Math.max(2, Math.round(n * 0.08))), medium: Math.min(10, Math.max(4, Math.round(n * 0.18))), long: Math.min(20, Math.max(6, Math.round(n * 0.3))) }[len] || 5;
+          var pick = scored.slice().sort(function (a, b) { return b.sc - a.sc; }).filter(function (x) { if (seen.has(x.key)) return false; seen.add(x.key); return true; }).slice(0, Math.min(want, n));
+          pick.sort(function (a, b) { return a.i - b.i; });
+          var kw = Object.keys(freq).sort(function (a, b) { return freq[b] - freq[a]; }).slice(0, 10);
+          return { sentences: pick.map(function (x) { return x.s; }), keywords: kw, total: n, words: clean.split(/\s+/).length };
+        }
+        async function runSummarize(o) {
+          var st = await pdfStructure(state.pdf, 0.05, 0.8), body = [];
+          st.pages.forEach(function (bl) { bl.forEach(function (b) { if (b.kind === "p" || b.kind === "li") body.push(/[.!?।]$/.test(b.text) ? b.text : b.text + "."); }); });
+          noTextCheck([body.join("")]);
+          prog(0.85, "Picking the most important sentences…");
+          var r = summarize(body.join("\n"), o.len);
+          if (!r) fail("There isn't enough running text in this PDF to summarize.");
+          var mins = Math.max(1, Math.round(r.words / 220));
+          var txt = "Summary of " + state.files[0].name + "\n\n" + r.sentences.map(function (s) { return "• " + s; }).join("\n") + "\n\nKey topics: " + r.keywords.join(", ") + "\n";
+          var html = '<div class="stats"><div class="stat"><span class="stat__fig">' + r.words + '</span><span class="stat__label">Words in PDF</span></div><div class="stat"><span class="stat__fig">~' + mins + ' min</span><span class="stat__label">Reading time</span></div><div class="stat"><span class="stat__fig">' + r.sentences.length + '</span><span class="stat__label">Key points</span></div></div>' +
+            '<p class="fineprint">Key topics: ' + r.keywords.map(esc).join(", ") + "</p>";
+          return { files: [{ name: base(state.files[0].name) + "-summary.txt", blob: new Blob([txt], { type: "text/plain;charset=utf-8" }) }], title: "Summary ready", text: txt, html: html,
+            note: '<p class="fineprint">Beta · Made on your device without AI servers: it picks the most important sentences from the PDF itself, so it doesn\'t rewrite or explain. Check important details in the original.</p>' };
+        }
+
+        /* ---------- Translate PDF (text extraction + hand-off) ---------- */
+        var LANGS = [["hi", "Hindi"], ["en", "English"], ["bn", "Bengali"], ["ta", "Tamil"], ["te", "Telugu"], ["mr", "Marathi"], ["gu", "Gujarati"], ["ur", "Urdu"], ["es", "Spanish"], ["fr", "French"], ["de", "German"], ["ar", "Arabic"]];
+        async function runTranslate(o) {
+          var pages = await pdfPagesText(state.pdf, 0.05, 0.85); noTextCheck(pages);
+          var txt = pages.map(function (t, i) { return (pages.length > 1 ? "--- Page " + (i + 1) + " ---\n" : "") + t; }).join("\n\n").trim();
+          var lang = (LANGS.filter(function (l) { return l[0] === o.to; })[0] || LANGS[0]), chunk = txt.slice(0, 4500);
+          var url = "https://translate.google.com/?sl=auto&tl=" + lang[0] + "&op=translate&text=" + encodeURIComponent(chunk);
+          var docUrl = "https://translate.google.com/?sl=auto&tl=" + lang[0] + "&op=docs";
+          var html = '<div class="x-dl"><a class="btn" href="' + esc(url) + '" target="_blank" rel="noopener">Translate ' + (txt.length > 4500 ? "the first part " : "") + "to " + lang[1] + ' in Google Translate ↗</a>' +
+            '<a class="btn" href="' + docUrl + '" target="_blank" rel="noopener">Translate the whole PDF file in Google Translate ↗</a></div>' +
+            '<p class="fineprint">Translation needs an online translation service, so it can\'t run inside this page. Your text stays on your device unless you tap one of the buttons above, which sends it to Google Translate.' + (txt.length > 4500 ? " The text is long, so the first button only sends the first ~4,500 characters; copy the rest in parts or upload the whole file." : "") + "</p>";
+          return { files: [{ name: base(state.files[0].name) + "-text.txt", blob: new Blob([txt], { type: "text/plain;charset=utf-8" }) }], dlLabel: "Download text", title: "Text ready to translate", text: txt, html: html };
+        }
+
         /* ---------- views ---------- */
         function setDrop() {
           var t = state.tool, has = state.files.length > 0, k = KINDS[t.kind];
@@ -1819,9 +1899,9 @@
           }).join("") + "</div>";
         }
         async function showResult(out) {
-          res.innerHTML = (out.note || "") + (out.html || "");
-          $("#done-title").textContent = out.title || "Your file is ready";
           var files = out.files || [];
+          res.innerHTML = (out.title ? '<p class="x-ok" style="text-align:center">✓ ' + esc(out.title) + "</p>" : "") + (out.note || "") + (out.html || "");
+          $("#done-title").textContent = files.length > 1 ? "Your files are ready" : "Your file is ready";
           if (files.length === 1) {
             res.append(dlBlock(files[0].name, files[0].blob, out.dlLabel));
             if (out.preview) { var u = URL.createObjectURL(files[0].blob); state.urls.push(u); res.insertAdjacentHTML("beforeend", '<img class="x-preview" src="' + u + '" alt="Preview of the result">'); }
@@ -1829,7 +1909,6 @@
             if (!window.JSZip) fail(LIB_MSG);
             var zip = new JSZip(); files.forEach(function (f) { zip.file(f.name, f.blob); });
             var z = await zip.generateAsync({ type: "blob" }, function (m) { prog(0.9 + m.percent / 1000, "Packing the ZIP…"); });
-            if (!out.title) $("#done-title").textContent = files.length + " files ready";
             res.append(dlBlock(out.zipName, z, "Download all (ZIP)"));
             var det = document.createElement("details"); det.className = "x-more";
             det.innerHTML = '<summary>Download files one by one</summary><ul class="x-files">' + files.map(function (f) {
