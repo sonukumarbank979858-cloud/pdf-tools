@@ -397,6 +397,7 @@
         var fs = function (legend, inner, show) { return "<fieldset" + (show ? ' data-show="' + show + '"' : "") + "><legend>" + legend + "</legend>" + inner + "</fieldset>"; };
         var field = function (label, inner, show) { return '<label class="x-field"' + (show ? ' data-show="' + show + '"' : "") + "><span>" + label + "</span>" + inner + "</label>"; };
 
+        var PAGE_OPTS = fs("Page orientation", seg("orient", [["port", "Portrait"], ["land", "Landscape"]])) + fs("Margins", seg("margin", [["normal", "Normal"], ["wide", "Wide"], ["0", "None"]]));
         var TOOLS = [
           { id: "merge", cat: "organize", name: "Merge PDF", desc: "Combine several PDFs into one file, in the order you want.", icon: ic("M12.5 11v7M9 14.5h7"), kind: "pdf", multi: true, view: "list", btn: "Merge PDF", run: runMerge },
           { id: "split", cat: "organize", name: "Split PDF", desc: "Pull a page range into a new PDF, or save every page as its own file.", icon: ic("M8.5 14.5h8M11 12l-2.5 2.5L11 17M14 12l2.5 2.5L14 17"), kind: "pdf", view: "info", btn: "Split PDF", run: runSplit,
@@ -457,7 +458,26 @@
           { id: "redact", cat: "security", name: "Redact PDF", desc: "Black out private text and images so they're gone for good.", kw: "hide black censor private", icon: ic("M8.5 11h8v3h-8zM8.5 16.5h5"),
             kind: "pdf", view: "editor", setup: setupRedact, btn: "Redact PDF", run: runRedact },
           { id: "compare", cat: "security", badge: "New", name: "Compare PDF", desc: "Spot text changes between two versions of a document.", kw: "diff difference version", icon: ic("M4 4h7v16H4zM13 4h7v16h-7zM6.5 8h2M15.5 8h2M6.5 12h2M15.5 12h2", true),
-            kind: "pdf", multi: true, pick: "Select 2 PDF files", view: "list2", btn: "Compare PDFs", run: runCompare, libs: ["dmp"] }
+            kind: "pdf", multi: true, pick: "Select 2 PDF files", view: "list2", btn: "Compare PDFs", run: runCompare, libs: ["dmp"] },
+          { id: "word2pdf", cat: "convto", name: "Word to PDF", desc: "Turn Word .docx documents into PDF files.", kw: "doc docx convert", icon: ic("M8.5 11l1.2 6 1.8-4.5 1.8 4.5 1.2-6"),
+            kind: "docx", view: "file", btn: "Convert to PDF", run: runWord2Pdf, libs: ["mammoth", "h2c"], opts: PAGE_OPTS },
+          { id: "ppt2pdf", cat: "convto", badge: "Beta", name: "PowerPoint to PDF", desc: "Turn .pptx slideshows into PDF, one slide per page.", kw: "pptx slides presentation", icon: ic("M10 18v-7h2.5a2 2 0 0 1 0 4H10"),
+            kind: "pptx", view: "file", btn: "Convert to PDF", run: runPpt2Pdf },
+          { id: "excel2pdf", cat: "convto", name: "Excel to PDF", desc: "Turn spreadsheets into neat PDF tables, one sheet after another.", kw: "xlsx xls csv sheet", icon: ic("M9 11l6 7M15 11l-6 7"),
+            kind: "xlsx", view: "file", btn: "Convert to PDF", run: runExcel2Pdf, libs: ["xlsx", "autotable"],
+            opts: fs("Page orientation", seg("orient", [["land", "Landscape"], ["port", "Portrait"]])) + fs("First row", seg("header", [["yes", "Is a header row"], ["no", "Is normal data"]])) },
+          { id: "html2pdf", cat: "convto", name: "HTML to PDF", desc: "Paste HTML or choose an .html file and save it as a PDF.", kw: "web page code", icon: ic("M10 12l-2 2.5 2 2.5M15 12l2 2.5-2 2.5"),
+            kind: "html", view: "none", noFile: true, pick: "Select HTML file", btn: "Convert to PDF", run: runHtml2Pdf, libs: ["h2c"],
+            opts: field("Or paste HTML here", '<textarea class="x-area" name="html" spellcheck="false" placeholder="&lt;h1&gt;Hello&lt;/h1&gt;&lt;p&gt;Your content…&lt;/p&gt;"></textarea>') + PAGE_OPTS },
+          { id: "pdf2word", cat: "convfrom", name: "PDF to Word", desc: "Turn PDF text into an editable Word .docx document.", kw: "docx doc editable", icon: ic("M8.5 11l1.2 6 1.8-4.5 1.8 4.5 1.2-6"),
+            kind: "pdf", view: "info", btn: "Convert to Word", run: runPdf2Word, libs: ["docx"] },
+          { id: "pdf2ppt", cat: "convfrom", name: "PDF to PowerPoint", desc: "Turn every PDF page into a PowerPoint slide.", kw: "pptx slides", icon: ic("M10 18v-7h2.5a2 2 0 0 1 0 4H10"),
+            kind: "pdf", view: "info", btn: "Convert to PowerPoint", run: runPdf2Ppt, libs: ["pptx"] },
+          { id: "pdf2excel", cat: "convfrom", name: "PDF to Excel", desc: "Pull tables and figures from a PDF into an Excel sheet.", kw: "xlsx table spreadsheet", icon: ic("M9 11l6 7M15 11l-6 7"),
+            kind: "pdf", view: "info", btn: "Convert to Excel", run: runPdf2Excel, libs: ["xlsx"],
+            opts: fs("Sheets", seg("sheets", [["page", "One sheet per page"], ["one", "Everything in one sheet"]])) },
+          { id: "pdf2pdfa", cat: "convfrom", badge: "Beta", name: "PDF to PDF/A", desc: "Re-save a PDF with PDF/A archive information (basic).", kw: "archive iso long term", icon: ic("M9 18l2.5-7 2.5 7M9.8 15.5h3.4"),
+            kind: "pdf", view: "info", btn: "Convert to PDF/A", run: runPdfA }
         ];
 
         var grid = $("#grid"), panel = $("#panel"), toolsSec = $("#tools"), drop = $("#drop"), input = $("#file"), view = $("#view"),
@@ -1147,6 +1167,8 @@
               txt += it.str; end = it.x + it.w;
             });
             L.text = txt.replace(/\s+/g, " ").trim(); L.x = L.items[0].x;
+            var solid = L.items.filter(function (it) { return it.str.trim(); });
+            L.tab = solid.some(function (it, k) { return k > 0 && it.x - (solid[k - 1].x + solid[k - 1].w) > it.s * 1.5; });
           });
           return lines.filter(function (L) { return L.text; });
         }
@@ -1326,6 +1348,334 @@
             html: "<style>" + css + "</style>" + legend + summary + '<div class="cmp">' + body + "</div>" };
         }
 
+        /* ---------- shared: HTML → paged PDF (html2canvas, rendered in a sandboxed frame) ---------- */
+        var A4 = [595.28, 841.89];
+        async function htmlToPdf(fullHtml, o, from, to) {
+          if (!window.html2canvas) fail(NET_MSG);
+          var land = o.orient === "land", PW = land ? A4[1] : A4[0], PH = land ? A4[0] : A4[1], mPt = o.margin === "0" ? 0 : o.margin === "wide" ? 54 : 36;
+          var CW = Math.round((PW - 2 * mPt) / 0.75), CH = Math.round((PH - 2 * mPt) / 0.75);
+          var fr = document.createElement("iframe");
+          fr.setAttribute("sandbox", "allow-same-origin"); fr.setAttribute("aria-hidden", "true"); fr.tabIndex = -1;
+          fr.style.cssText = "position:fixed;left:-30000px;top:0;width:" + CW + "px;height:" + CH + "px;border:0;visibility:hidden";
+          document.body.append(fr);
+          try {
+            await new Promise(function (ok) { fr.onload = ok; fr.srcdoc = fullHtml; setTimeout(ok, 4000); });
+            var doc = fr.contentDocument, body = doc.body;
+            if (!body) fail("This HTML couldn't be read.");
+            var imgs = Array.from(doc.images).filter(function (im) { return !im.complete; });
+            await Promise.race([Promise.all(imgs.map(function (im) { return new Promise(function (ok) { im.onload = im.onerror = ok; }); })), new Promise(function (ok) { setTimeout(ok, 5000); })]);
+            try { await doc.fonts.ready; } catch (e) {}
+            var totalH = Math.max(body.scrollHeight, doc.documentElement.scrollHeight);
+            fr.style.height = totalH + "px";
+            await new Promise(function (r) { requestAnimationFrame(function () { r(); }); });
+            totalH = Math.max(body.scrollHeight, doc.documentElement.scrollHeight);
+            var cands = [];
+            doc.querySelectorAll("p,li,tr,h1,h2,h3,h4,h5,h6,img,table,pre,blockquote,section,article,div,figure,hr").forEach(function (el) { var r = el.getBoundingClientRect(); if (r.height > 0) cands.push(Math.round(r.bottom)); });
+            cands.sort(function (a, b) { return a - b; });
+            var cuts = [], y = 0;
+            while (y < totalH - 2) {
+              var target = y + CH, best = Math.min(target, totalH);
+              if (target < totalH) { for (var k = cands.length - 1; k >= 0; k--) if (cands[k] <= target && cands[k] > y + CH * 0.6) { best = cands[k]; break; } }
+              cuts.push([y, best]); y = best;
+              if (cuts.length > 400) fail("This document is too long to convert in the browser (over 400 pages).");
+            }
+            var out = await PDFLib.PDFDocument.create(), sc = Math.min(2, Math.max(1.3, window.devicePixelRatio || 1));
+            for (var i = 0; i < cuts.length; i++) {
+              prog(from + (to - from) * i / cuts.length, "Drawing page " + (i + 1) + " of " + cuts.length + "…");
+              var h = cuts[i][1] - cuts[i][0];
+              var c = await html2canvas(doc.documentElement, { scale: sc, x: 0, y: cuts[i][0], width: CW, height: h, windowWidth: CW, windowHeight: totalH, backgroundColor: "#ffffff", useCORS: true, logging: false, scrollX: 0, scrollY: 0 });
+              var jpg = await out.embedJpg(await (await toBlob(c, "image/jpeg", 0.88)).arrayBuffer()); c.width = 0;
+              out.addPage([PW, PH]).drawImage(jpg, { x: mPt, y: PH - mPt - h * 0.75, width: CW * 0.75, height: h * 0.75 });
+            }
+            return out;
+          } finally { fr.remove(); }
+        }
+        var DOC_CSS = "html{background:#fff}body{margin:0;font:11pt/1.45 Calibri,Carlito,'Segoe UI',Arial,'Noto Sans','Noto Sans Devanagari',sans-serif;color:#111;overflow-wrap:break-word}img{max-width:100%;height:auto}table{border-collapse:collapse;max-width:100%;margin:8px 0}td,th{border:1px solid #999;padding:4px 6px;vertical-align:top}p{margin:0 0 8pt}h1{font-size:20pt;margin:12pt 0 6pt}h2{font-size:16pt;margin:10pt 0 6pt}h3{font-size:13pt;margin:8pt 0 4pt}ul,ol{margin:0 0 8pt;padding-left:24pt}";
+
+        /* ---------- Word to PDF ---------- */
+        async function runWord2Pdf(o) {
+          var f = state.files[0];
+          prog(0.08, "Reading the Word document…");
+          var r;
+          try { r = await mammoth.convertToHtml({ arrayBuffer: await f.arrayBuffer() }); }
+          catch (e) { fail("“" + f.name + "” couldn't be read as a Word .docx file. It may be damaged, password-protected, or an old .doc file."); }
+          if (!r.value.trim()) fail("This Word document looks empty.");
+          var d = await htmlToPdf("<!doctype html><html><head><meta charset='utf-8'><style>" + DOC_CSS + "</style></head><body>" + r.value + "</body></html>", o, 0.15, 0.92);
+          return { files: [{ name: base(f.name) + ".pdf", blob: await pdfBlob(d) }], title: "Word converted to PDF",
+            note: '<p class="fineprint">Basic conversion in your browser: text, headings, lists, tables and pictures are kept, but exact Word layout (columns, headers/footers, text boxes) may differ, and text in the PDF is part of an image.</p>' };
+        }
+
+        /* ---------- HTML to PDF ---------- */
+        async function runHtml2Pdf(o) {
+          var src = state.files[0] ? await state.files[0].text() : (o.html || "");
+          if (!src.trim()) fail("Paste some HTML in the box, or choose an .html file.");
+          var full = /<html[\s>]/i.test(src) ? src : "<!doctype html><html><head><meta charset='utf-8'></head><body>" + src + "</body></html>";
+          full = full.replace(/<head([^>]*)>/i, "<head$1><style>html{background:#fff}body{margin:0;font-family:system-ui,Arial,'Noto Sans','Noto Sans Devanagari',sans-serif;overflow-wrap:break-word}img{max-width:100%}</style>");
+          var d = await htmlToPdf(full, o, 0.1, 0.92);
+          return { files: [{ name: (state.files[0] ? base(state.files[0].name) : "page") + ".pdf", blob: await pdfBlob(d) }], title: "HTML converted to PDF",
+            note: '<p class="fineprint">Scripts in the HTML don\'t run, and pictures from other websites may be left out if that site blocks it.</p>' };
+        }
+
+        /* ---------- Excel to PDF ---------- */
+        async function runExcel2Pdf(o) {
+          var f = state.files[0], wb;
+          try { wb = XLSX.read(new Uint8Array(await f.arrayBuffer()), { type: "array", cellDates: true }); }
+          catch (e) { fail("“" + f.name + "” couldn't be read as a spreadsheet. It may be damaged or password-protected."); }
+          var J = window.jspdf.jsPDF, doc = new J({ orientation: o.orient === "port" ? "p" : "l", unit: "pt", format: "a4" }), first = true, count = 0;
+          wb.SheetNames.forEach(function (name, si) {
+            prog(0.1 + 0.8 * si / wb.SheetNames.length, "Sheet “" + name + "”…");
+            var rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: false, defval: "", blankrows: false });
+            rows = rows.filter(function (r) { return r.some(function (c) { return String(c).trim(); }); });
+            if (!rows.length) return;
+            var cols = 0; rows.forEach(function (r) { for (var k = r.length - 1; k >= 0; k--) if (String(r[k]).trim()) { cols = Math.max(cols, k + 1); break; } });
+            rows = rows.map(function (r) { var x = r.slice(0, cols); while (x.length < cols) x.push(""); return x.map(function (c) { return String(c); }); });
+            if (!first) doc.addPage(); first = false; count++;
+            doc.setFontSize(13); doc.text(name, 40, 36);
+            doc.autoTable({ head: o.header === "no" ? undefined : [rows[0]], body: o.header === "no" ? rows : rows.slice(1), startY: 48, theme: "grid", margin: { left: 30, right: 30 },
+              styles: { fontSize: cols > 12 ? 6 : cols > 8 ? 7 : 8, cellPadding: 3, overflow: "linebreak" }, headStyles: { fillColor: [229, 50, 45], textColor: 255 } });
+          });
+          if (!count) fail("All sheets in this file are empty.");
+          return { files: [{ name: base(f.name) + ".pdf", blob: doc.output("blob") }], title: count + " sheet" + (count > 1 ? "s" : "") + " converted",
+            note: '<p class="fineprint">Each sheet becomes a table with real, selectable text. Charts, images and cell colours aren\'t included. Non-English letters (like Hindi) may not show correctly in this PDF font.</p>' };
+        }
+
+        /* ---------- PowerPoint to PDF (basic) ---------- */
+        function xmlDoc(s) { return new DOMParser().parseFromString(s, "application/xml"); }
+        function relMap(x) { var m = {}; if (x) Array.from(x.getElementsByTagName("Relationship")).forEach(function (r) { m[r.getAttribute("Id")] = r.getAttribute("Target"); }); return m; }
+        function joinPath(dir, rel) { var parts = (dir + "/" + rel).split("/"), out = []; parts.forEach(function (p) { if (p === "..") out.pop(); else if (p && p !== ".") out.push(p); }); return out.join("/"); }
+        function kids(el, tag) { return Array.from(el.childNodes).filter(function (n) { return n.nodeName === tag; }); }
+        function kid(el, tag) { return el ? kids(el, tag)[0] || null : null; }
+        function readXfrm(el) {
+          var x = el && el.getElementsByTagName("a:xfrm")[0]; if (!x) return null;
+          var off = kid(x, "a:off"), ext = kid(x, "a:ext"); if (!off || !ext) return null;
+          return { x: +off.getAttribute("x"), y: +off.getAttribute("y"), w: +ext.getAttribute("cx"), h: +ext.getAttribute("cy") };
+        }
+        function color(el) { var c = el && el.getElementsByTagName("a:srgbClr")[0]; return c ? "#" + c.getAttribute("val") : null; }
+        async function runPpt2Pdf() {
+          var f = state.files[0], zip;
+          try { zip = await JSZip.loadAsync(await f.arrayBuffer()); } catch (e) { fail("“" + f.name + "” couldn't be opened as a PowerPoint .pptx file."); }
+          async function rx(p) { var z = zip.file(p); return z ? xmlDoc(await z.async("string")) : null; }
+          var pres = await rx("ppt/presentation.xml"); if (!pres) fail("This .pptx file is missing its slides.");
+          var sz = pres.getElementsByTagName("p:sldSz")[0], CX = sz ? +sz.getAttribute("cx") : 9144000, CY = sz ? +sz.getAttribute("cy") : 6858000;
+          var prels = relMap(await rx("ppt/_rels/presentation.xml.rels"));
+          var slides = Array.from(pres.getElementsByTagName("p:sldId")).map(function (s) { return joinPath("ppt", prels[s.getAttribute("r:id")]); });
+          if (!slides.length) fail("This presentation has no slides.");
+          var PWp = CX / 12700, PHp = CY / 12700, S = Math.min(2, 2400 / PWp) * PWp / CX, ptPx = S * 12700;
+          var out = await PDFLib.PDFDocument.create(), layoutCache = {};
+          async function phLookup(slidePath, ph) {
+            var dir = slidePath.replace(/\/[^/]+$/, ""), rels = relMap(await rx(dir + "/_rels/" + slidePath.split("/").pop() + ".rels"));
+            var lay = null; for (var k in rels) if (/slideLayout/.test(rels[k])) lay = joinPath(dir, rels[k]);
+            var chain = [];
+            if (lay) { chain.push(lay); var lrels = relMap(await rx(lay.replace(/\/([^/]+)$/, "/_rels/$1.rels"))); for (var k2 in lrels) if (/slideMaster/.test(lrels[k2])) chain.push(joinPath(lay.replace(/\/[^/]+$/, ""), lrels[k2])); }
+            var type = ph.getAttribute("type") || "body", idx = ph.getAttribute("idx");
+            for (var i = 0; i < chain.length; i++) {
+              var x = layoutCache[chain[i]] || (layoutCache[chain[i]] = await rx(chain[i])); if (!x) continue;
+              var sps = Array.from(x.getElementsByTagName("p:sp"));
+              for (var j = 0; j < sps.length; j++) {
+                var p2 = sps[j].getElementsByTagName("p:ph")[0]; if (!p2) continue;
+                var t2 = p2.getAttribute("type") || "body", i2 = p2.getAttribute("idx");
+                var same = (idx && i2 === idx) || t2 === type || (type === "ctrTitle" && t2 === "title") || (type === "subTitle" && t2 === "body");
+                if (same) { var xf = readXfrm(sps[j]); if (xf) return xf; }
+              }
+            }
+            return null;
+          }
+          for (var si = 0; si < slides.length; si++) {
+            prog(0.05 + 0.85 * si / slides.length, "Slide " + (si + 1) + " of " + slides.length + "…");
+            var sp = slides[si], sx = await rx(sp); if (!sx) continue;
+            var dir = sp.replace(/\/[^/]+$/, ""), srels = relMap(await rx(dir + "/_rels/" + sp.split("/").pop() + ".rels"));
+            var c = document.createElement("canvas"); c.width = Math.round(CX * S); c.height = Math.round(CY * S);
+            var ctx = c.getContext("2d"), bg = sx.getElementsByTagName("p:bg")[0];
+            ctx.fillStyle = color(bg) || "#ffffff"; ctx.fillRect(0, 0, c.width, c.height);
+            var tree = sx.getElementsByTagName("p:spTree")[0];
+            var walk = async function (node, tf) {
+              var list = Array.from(node.childNodes);
+              for (var n = 0; n < list.length; n++) {
+                var el = list[n], tag = el.nodeName;
+                if (tag === "p:grpSp") {
+                  var gx = el.getElementsByTagName("a:xfrm")[0], g = tf;
+                  if (gx) {
+                    var o2 = kid(gx, "a:off"), e2 = kid(gx, "a:ext"), co = kid(gx, "a:chOff"), ce = kid(gx, "a:chExt");
+                    if (o2 && e2 && co && ce) {
+                      var ox = +o2.getAttribute("x"), oy = +o2.getAttribute("y"), kx = (+e2.getAttribute("cx")) / ((+ce.getAttribute("cx")) || 1), ky = (+e2.getAttribute("cy")) / ((+ce.getAttribute("cy")) || 1), cx0 = +co.getAttribute("x"), cy0 = +co.getAttribute("y"), parent = tf;
+                      g = function (r) { return parent({ x: ox + (r.x - cx0) * kx, y: oy + (r.y - cy0) * ky, w: r.w * kx, h: r.h * ky }); };
+                    }
+                  }
+                  await walk(el, g);
+                } else if (tag === "p:pic") {
+                  var xf = readXfrm(el), blip = el.getElementsByTagName("a:blip")[0]; if (!xf || !blip) continue;
+                  var tgt = srels[blip.getAttribute("r:embed")]; if (!tgt || !/\.(png|jpe?g|gif|bmp|webp)$/i.test(tgt)) continue;
+                  var zf = zip.file(joinPath(dir, tgt)); if (!zf) continue;
+                  try { var bmp = await createImageBitmap(await zf.async("blob")), r = tf(xf); ctx.drawImage(bmp, r.x * S, r.y * S, r.w * S, r.h * S); bmp.close && bmp.close(); } catch (e) {}
+                } else if (tag === "p:sp") {
+                  var ph = el.getElementsByTagName("p:ph")[0], box = readXfrm(el) || (ph ? await phLookup(sp, ph) : null);
+                  var type = ph ? ph.getAttribute("type") || "body" : "";
+                  if (!box) { if (!ph) continue; box = (type === "title" || type === "ctrTitle") ? { x: CX * 0.07, y: CY * 0.05, w: CX * 0.86, h: CY * 0.18 } : { x: CX * 0.07, y: CY * 0.27, w: CX * 0.86, h: CY * 0.65 }; }
+                  var R = tf(box), spPr = kid(el, "p:spPr"), fill = spPr ? kid(spPr, "a:solidFill") : null;
+                  if (fill && color(fill)) { ctx.fillStyle = color(fill); ctx.fillRect(R.x * S, R.y * S, R.w * S, R.h * S); }
+                  var tb = kid(el, "p:txBody"); if (!tb) continue;
+                  var isTitle = type === "title" || type === "ctrTitle", defSz = type === "ctrTitle" ? 44 : type === "title" ? 36 : type === "subTitle" ? 24 : ph ? 20 : 18;
+                  var bodyPr = kid(tb, "a:bodyPr"), anchor = bodyPr && bodyPr.getAttribute("anchor") || (isTitle ? "ctr" : "t");
+                  var lines = [], pad = 91440 * S, maxW = R.w * S - 2 * pad;
+                  kids(tb, "a:p").forEach(function (p) {
+                    var pPr = kid(p, "a:pPr"), algn = pPr && pPr.getAttribute("algn") || (type === "ctrTitle" || type === "subTitle" ? "ctr" : "l");
+                    var runs = [], sz = defSz, bold = isTitle, colr = "#222222";
+                    Array.from(p.childNodes).forEach(function (r) {
+                      if (r.nodeName === "a:r" || r.nodeName === "a:fld") {
+                        var rp = kid(r, "a:rPr"), t = kid(r, "a:t"); if (!t) return;
+                        if (rp && rp.getAttribute("sz")) sz = +rp.getAttribute("sz") / 100;
+                        if (rp && rp.getAttribute("b")) bold = rp.getAttribute("b") === "1";
+                        var cc = rp && color(kid(rp, "a:solidFill")); if (cc) colr = cc;
+                        runs.push(t.textContent);
+                      } else if (r.nodeName === "a:br") runs.push("\n");
+                    });
+                    var endRp = kid(p, "a:endParaRPr"); if (!runs.length && endRp && endRp.getAttribute("sz")) sz = +endRp.getAttribute("sz") / 100;
+                    var bullet = ph && !isTitle && type !== "subTitle" && runs.join("").trim() && !(pPr && kid(pPr, "a:buNone")) ? "• " : "";
+                    var px = sz * ptPx, font = (bold ? "bold " : "") + px + "px Calibri, Carlito, Arial, 'Noto Sans', 'Noto Sans Devanagari', sans-serif";
+                    ctx.font = font;
+                    (bullet + runs.join("")).split("\n").forEach(function (seg0) {
+                      var words = seg0.split(/(\s+)/), cur = "";
+                      words.forEach(function (w) { var test = cur + w; if (ctx.measureText(test).width > maxW && cur.trim()) { lines.push({ t: cur.trim(), font: font, px: px, c: colr, a: algn }); cur = w.trimStart(); } else cur = test; });
+                      lines.push({ t: cur.trim(), font: font, px: px, c: colr, a: algn });
+                    });
+                  });
+                  var totalH = lines.reduce(function (a, l) { return a + l.px * 1.2; }, 0), y = R.y * S + pad;
+                  if (anchor === "ctr") y = R.y * S + (R.h * S - totalH) / 2; else if (anchor === "b") y = R.y * S + R.h * S - pad - totalH;
+                  ctx.textBaseline = "top";
+                  lines.forEach(function (l) {
+                    ctx.font = l.font; ctx.fillStyle = l.c;
+                    var w = ctx.measureText(l.t).width, x = l.a === "ctr" ? R.x * S + (R.w * S - w) / 2 : l.a === "r" ? R.x * S + R.w * S - pad - w : R.x * S + pad;
+                    ctx.fillText(l.t, x, y + l.px * 0.1); y += l.px * 1.2;
+                  });
+                }
+              }
+            };
+            if (tree) await walk(tree, function (r) { return r; });
+            var jpg = await out.embedJpg(await (await toBlob(c, "image/jpeg", 0.9)).arrayBuffer()); c.width = 0;
+            out.addPage([PWp, PHp]).drawImage(jpg, { x: 0, y: 0, width: PWp, height: PHp });
+          }
+          return { files: [{ name: base(f.name) + ".pdf", blob: await pdfBlob(out) }], title: slides.length + " slide" + (slides.length > 1 ? "s" : "") + " converted",
+            note: '<p class="fineprint">Basic conversion: slide text, pictures and simple coloured shapes are drawn one slide per page. Themes, charts, SmartArt, tables, animations and some fonts aren\'t reproduced exactly.</p>' };
+        }
+
+        /* ---------- shared: PDF text structure (Word / Markdown) ---------- */
+        async function pdfStructure(pdf, from, to) {
+          var pages = [], all = [];
+          for (var i = 0; i < pdf.numPages; i++) { prog(from + (to - from) * 0.6 * i / pdf.numPages, "Reading page " + (i + 1) + " of " + pdf.numPages + "…"); var ls = await pageLines(pdf, i); pages.push(ls); all = all.concat(ls); }
+          var hist = {}; all.forEach(function (l) { var k = Math.round(l.s); hist[k] = (hist[k] || 0) + l.text.length; });
+          var body = +Object.keys(hist).sort(function (a, b) { return hist[b] - hist[a]; })[0] || 11;
+          var BUL = /^([•●▪◦‣∙·\-–*])\s+/;
+          return { body: body, pages: pages.map(function (ls) {
+            var blocks = [], prev = null;
+            ls.forEach(function (l) {
+              var r = l.s / body, kind = "p";
+              if (l.text.length < 160 && r >= 1.15) kind = r >= 1.7 ? "h1" : r >= 1.35 ? "h2" : "h3";
+              else if (BUL.test(l.text)) kind = "li";
+              else if (/^\d{1,3}[.)]\s+/.test(l.text)) kind = "ol";
+              var gap = prev ? prev.y - l.y : 0;
+              var join = prev && !l.tab && !prev.tab && blocks.length && kind === "p" && blocks[blocks.length - 1].kind === "p" && gap < Math.max(l.s, prev.s) * 1.65 && Math.abs(l.s - prev.s) < 1;
+              if (join) { var b = blocks[blocks.length - 1]; b.text = /[A-Za-z]-$/.test(b.text) ? b.text.slice(0, -1) + l.text : b.text + " " + l.text; }
+              else if (prev && blocks.length && (kind === "li" || kind === "ol") === false && kind !== "p" && blocks[blocks.length - 1].kind === kind && kind[0] === "h" && gap < l.s * 1.6) { blocks[blocks.length - 1].text += " " + l.text; }
+              else blocks.push({ kind: kind, text: kind === "li" ? l.text.replace(BUL, "") : l.text, s: l.s });
+              prev = l;
+            });
+            return blocks;
+          }) };
+        }
+
+        /* ---------- PDF to Word ---------- */
+        async function runPdf2Word() {
+          var D = window.docx, st = await pdfStructure(state.pdf, 0.05, 0.9), paras = [];
+          if (!st.pages.some(function (p) { return p.length; })) noTextCheck([""]);
+          var H = { h1: D.HeadingLevel.HEADING_1, h2: D.HeadingLevel.HEADING_2, h3: D.HeadingLevel.HEADING_3 };
+          st.pages.forEach(function (blocks, pi) {
+            blocks.forEach(function (b, bi) {
+              var opt = { children: [new D.TextRun({ text: b.text, size: H[b.kind] ? undefined : Math.max(16, Math.min(28, Math.round(b.s * 2))) })], pageBreakBefore: pi > 0 && bi === 0 };
+              if (H[b.kind]) opt.heading = H[b.kind];
+              if (b.kind === "li") opt.bullet = { level: 0 };
+              else opt.spacing = { after: 120 };
+              paras.push(new D.Paragraph(opt));
+            });
+          });
+          prog(0.92, "Building the Word file…");
+          var doc = new D.Document({ creator: "PDF Tools", sections: [{ children: paras }] }), blob = await D.Packer.toBlob(doc);
+          return { files: [{ name: base(state.files[0].name) + ".docx", blob: blob }], title: "PDF converted to Word",
+            note: '<p class="fineprint">The text, headings and lists are editable in Word. Pictures, tables and exact layout aren\'t carried over. For a scanned PDF, run OCR PDF first.</p>' };
+        }
+
+        /* ---------- PDF to Excel ---------- */
+        async function runPdf2Excel(o) {
+          var wb = XLSX.utils.book_new(), allRows = [], found = false;
+          for (var i = 0; i < state.n; i++) {
+            prog(0.05 + 0.85 * i / state.n, "Finding tables on page " + (i + 1) + " of " + state.n + "…");
+            var lines = await pageLines(state.pdf, i), cellsByLine = [], starts = [];
+            lines.forEach(function (L) {
+              var cells = [], cur = null;
+              L.items.forEach(function (it) {
+                if (!it.str.trim()) return;
+                if (cur && it.x - cur.end < Math.max(it.s, 6) * 0.9) { cur.text += (it.x - cur.end > it.s * 0.15 ? " " : "") + it.str; cur.end = it.x + it.w; }
+                else { cur = { x: it.x, end: it.x + it.w, text: it.str }; cells.push(cur); }
+              });
+              cells.forEach(function (c) { c.text = c.text.replace(/\s+/g, " ").trim(); starts.push(c.x); });
+              cellsByLine.push(cells.filter(function (c) { return c.text; }));
+            });
+            starts.sort(function (a, b) { return a - b; });
+            var cols = []; starts.forEach(function (x) { if (!cols.length || x - cols[cols.length - 1].max > 12) cols.push({ min: x, max: x }); else cols[cols.length - 1].max = x; });
+            var rows = cellsByLine.map(function (cells) {
+              var row = new Array(cols.length).fill("");
+              cells.forEach(function (c) {
+                var k = 0, best = 1e9; cols.forEach(function (cl, ci) { var dd = c.x < cl.min ? cl.min - c.x : c.x > cl.max ? c.x - cl.max : 0; if (dd < best) { best = dd; k = ci; } });
+                var t = c.text, num = t.replace(/,/g, "");
+                row[k] = row[k] ? row[k] + " " + t : (/^-?\d+(\.\d+)?$/.test(num) && num.length < 16 ? +num : t);
+              });
+              return row;
+            }).filter(function (r) { return r.some(function (c) { return c !== ""; }); });
+            if (rows.length) found = true;
+            if (o.sheets === "one") { if (allRows.length && rows.length) allRows.push([]); allRows = allRows.concat(rows); }
+            else XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows.length ? rows : [[""]]), "Page " + (i + 1));
+          }
+          if (!found) noTextCheck([""]);
+          if (o.sheets === "one") XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(allRows), "PDF");
+          var arr = XLSX.write(wb, { type: "array", bookType: "xlsx" });
+          return { files: [{ name: base(state.files[0].name) + ".xlsx", blob: new Blob([arr], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }) }], title: "PDF converted to Excel",
+            note: '<p class="fineprint">Text is placed into rows and columns by its position on the page, and numbers become real numbers. Check merged or wrapped cells. For a scanned PDF, run OCR PDF first.</p>' };
+        }
+
+        /* ---------- PDF to PowerPoint ---------- */
+        async function runPdf2Ppt() {
+          var P = new PptxGenJS(), v1 = (await state.pdf.getPage(1)).getViewport({ scale: 1 }), W = v1.width / 72, Hh = v1.height / 72;
+          P.defineLayout({ name: "PDF", width: W, height: Hh }); P.layout = "PDF";
+          for (var i = 0; i < state.n; i++) {
+            prog(0.05 + 0.85 * i / state.n, "Slide " + (i + 1) + " of " + state.n + "…");
+            var vp = (await state.pdf.getPage(i + 1)).getViewport({ scale: 1 }), c = await renderPage(i, Math.min(2.2, 2000 / vp.width));
+            var k = Math.min(W / (vp.width / 72), Hh / (vp.height / 72)), w = vp.width / 72 * k, h = vp.height / 72 * k;
+            P.addSlide().addImage({ data: c.toDataURL("image/jpeg", 0.85), x: (W - w) / 2, y: (Hh - h) / 2, w: w, h: h }); c.width = 0;
+            await tick();
+          }
+          prog(0.93, "Building the PowerPoint file…");
+          var blob = await P.write({ outputType: "blob" });
+          return { files: [{ name: base(state.files[0].name) + ".pptx", blob: blob }], title: "PDF converted to PowerPoint",
+            note: '<p class="fineprint">Each page becomes one slide with the page as a picture, so it looks exactly like the PDF. Add your own text boxes on top in PowerPoint.</p>' };
+        }
+
+        /* ---------- PDF to PDF/A (basic) ---------- */
+        async function runPdfA() {
+          var d = await libDoc(state.bytes, state.files[0].name), now = new Date(), iso = now.toISOString().replace(/\.\d+Z$/, "Z");
+          var title = d.getTitle() || base(state.files[0].name);
+          d.setTitle(title); d.setProducer("PDF Tools (pdf-lib)"); d.setCreator("PDF Tools"); d.setCreationDate(now); d.setModificationDate(now);
+          var x = function (s) { return String(s).replace(/[<>&]/g, function (c) { return { "<": "&lt;", ">": "&gt;", "&": "&amp;" }[c]; }); };
+          var xmp = '<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">' +
+            '<rdf:Description rdf:about="" xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/"><pdfaid:part>2</pdfaid:part><pdfaid:conformance>B</pdfaid:conformance></rdf:Description>' +
+            '<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:format>application/pdf</dc:format><dc:title><rdf:Alt><rdf:li xml:lang="x-default">' + x(title) + "</rdf:li></rdf:Alt></dc:title></rdf:Description>" +
+            '<rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/"><xmp:CreateDate>' + iso + "</xmp:CreateDate><xmp:ModifyDate>" + iso + "</xmp:ModifyDate><xmp:MetadataDate>" + iso + "</xmp:MetadataDate><xmp:CreatorTool>PDF Tools</xmp:CreatorTool></rdf:Description>" +
+            '<rdf:Description rdf:about="" xmlns:pdf="http://ns.adobe.com/pdf/1.3/"><pdf:Producer>PDF Tools (pdf-lib)</pdf:Producer></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>';
+          var meta = d.context.stream(new TextEncoder().encode(xmp), { Type: "Metadata", Subtype: "XML" });
+          d.catalog.set(PDFLib.PDFName.of("Metadata"), d.context.register(meta));
+          var blob = new Blob([await d.save({ useObjectStreams: false })], { type: "application/pdf" });
+          return { files: [{ name: base(state.files[0].name) + "-pdfa.pdf", blob: blob }], title: "Saved as PDF/A (basic)",
+            note: '<p class="fineprint">Basic PDF/A: the file is re-saved with PDF/A-2b identification and archive metadata. Fonts and colour profiles aren\'t embedded or checked, so it may not pass a strict PDF/A validator. Use a desktop tool if an office requires a validated PDF/A.</p>' };
+        }
+
         /* ---------- views ---------- */
         function setDrop() {
           var t = state.tool, has = state.files.length > 0, k = KINDS[t.kind];
@@ -1397,7 +1747,7 @@
           if (t.view === "list" || t.view === "list2" || t.view === "imglist") { view.innerHTML = state.files.length ? listHtml(t.view === "imglist") : ""; refresh(); return; }
           var f = state.files[0];
           if (!f) { view.innerHTML = ""; refresh(); return; }
-          if (t.view === "file") {
+          if (t.view === "file" || t.view === "none") {
             view.innerHTML = '<ul class="x-files"><li><span class="x-name">' + esc(f.name) + "<small>" + size(f.size) + '</small></span><button type="button" class="x-ib" data-act="del" data-i="0" aria-label="Remove file">✕</button></li></ul>';
             refresh(); return;
           }
